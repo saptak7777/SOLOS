@@ -1,0 +1,33 @@
+// ==========================================
+// sagr_cell/build.staff
+// Swappable ../SAGR Jacquard Loom Engine Cell Manifest
+// ==========================================
+
+artifact sagr_cell [
+    target = x86_64_none;
+    type   = bin;
+]
+
+deps [
+    spine/data/boot_defs.sinc;
+    spine/data/abi_defs.sinc;
+    spine/data/display_defs.sinc;
+    spine/pure/display_cmd.sinc;
+    steel/sys/arena.sinc;
+    sagr/data/pegboard_defs.sinc;
+    sagr/data/surface.sinc;
+    sagr/pure/bitops.sinc;
+    sagr/pure/flattener.sinc;
+    sagr/pure/pegboard.sinc;
+    sagr/pure/loom.sinc;
+    sagr/pure/heddle.sinc;
+    sagr/pure/msdf.sinc;
+    sagr/sys/slsp.sinc;
+    sagr/sys/entry.sinc;
+]
+
+flags [
+    optimize = 3;
+    heap     = 1000000000;
+]
+

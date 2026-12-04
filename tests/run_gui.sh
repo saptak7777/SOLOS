@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # tests/run_gui.sh
-# SOLOS Interactive SAGR Niri-Style Desktop Launcher (QEMU + OVMF + USB xHCI Kbd)
+# SOLOS Interactive SAGR / SLC (Simple Linear Compositor) Desktop Launcher (QEMU + OVMF + USB xHCI Kbd)
 # ==============================================================================
 set -euo pipefail
 
@@ -15,7 +15,14 @@ OVMF="$ROOT_DIR/scratch/OVMF.fd"
 "$ROOT_DIR/build.sh"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/selftest/build.staff" "$BUILD_DIR/selftest.safe"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/minit/build.staff" "$BUILD_DIR/minit.safe"
-"$ROOT_DIR/bin/staff" "$ROOT_DIR/sagr/build.staff" "$BUILD_DIR/sagr.safe"
+"$ROOT_DIR/bin/staff" "$ROOT_DIR/slc/build.staff" "$BUILD_DIR/slc.safe"
+SAGR_WS="$BUILD_DIR/sagr_cell_ws"
+rm -rf "$SAGR_WS" && mkdir -p "$SAGR_WS/steel/sys"
+cp -r "$ROOT_DIR/../SAGR/sagr" "$SAGR_WS/sagr"
+cp "$ROOT_DIR/../SAGR/steel/sys/arena.sinc" "$SAGR_WS/steel/sys/arena.sinc"
+cp -r "$ROOT_DIR/spine" "$SAGR_WS/spine"
+cp -r "$ROOT_DIR/sagr_cell" "$SAGR_WS/sagr_cell"
+(cd "$SAGR_WS" && "$ROOT_DIR/bin/staff" "sagr_cell/build.staff" "$BUILD_DIR/sagr.safe")
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/lit_shell/build.staff" "$BUILD_DIR/lit_shell.safe"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/coreutils/sysmon/build.staff" "$BUILD_DIR/sysmon.safe"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/coreutils/ls/build.staff" "$BUILD_DIR/ls.safe"
@@ -99,6 +106,7 @@ with open('$GUI_DISK', 'r+b') as f:
         (1, 8478446585722159, 0, open('$BUILD_DIR/v1.safe', 'rb').read()),
         (1, 8478446585722415, 0, open('$BUILD_DIR/v2.safe', 'rb').read()),
         (1, 1886160714249740838, 7711, open('$BUILD_DIR/minit.safe', 'rb').read()),
+        (1, 2170482325943231788, 0, open('$BUILD_DIR/slc.safe', 'rb').read()),
         (1, 2241153230432115244, 30, open('$BUILD_DIR/sagr.safe', 'rb').read()),
         (1, 2674611705646752293, 33118931975461, open('$BUILD_DIR/lit_shell.safe', 'rb').read()),
         (1, 3241790360169230892, 1974042, open('$BUILD_DIR/sysmon.safe', 'rb').read()),

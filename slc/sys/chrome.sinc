@@ -1,0 +1,304 @@
+// ==========================================
+// slc/sys/chrome.sinc
+// SLC Top Status Bar, Pane Chrome & Frame Rendering (Strict Law 15)
+// ==========================================
+
+fn sagr_width_label_qw(w_mode) [
+    if (w_mode == 0) [
+        ret STR_SAGR_W_1_3;
+    ]
+    if (w_mode == 1) [
+        ret STR_SAGR_W_1_2;
+    ]
+    if (w_mode == 2) [
+        ret STR_SAGR_W_2_3;
+    ]
+    ret STR_SAGR_W_1_1;
+]
+
+fn sagr_default_title(kind) [
+    if (kind == SAGR_KIND_SHELL) [
+        ret STR_SAGR_SHELL;
+    ]
+    if (kind == SAGR_KIND_SYSMON) [
+        ret STR_SAGR_SYSMON;
+    ]
+    ret STR_SAGR_PANE;
+]
+
+fn slc_drain_local!(arena, wm) [
+    ret slc_drain_ring!(arena, wm + (WM_SURF_CTX << 3));
+]
+
+fn sagr_render_topbar!(arena, disp_ctrl, wm, cols_ptr, width) [
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, 0, 0, 0), sagr_pack_ext(width, SAGR_BAR_H, SAGR_COL_BAR_BG), 0, 0);
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, 0, 0, SAGR_BAR_H - 1), sagr_pack_ext(width, 1, SAGR_COL_BORDER_DIM), 0, 0);
+
+    str_buf = wm + (WM_STR_BUF << 3);
+    cur_ws  = wm@[WM_CUR_WS];
+
+    // [ SAGR ] brand pill
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, 6, 4), sagr_pack_ext(58, 20, SAGR_COL_PILL_BG), SAGR_COL_BORDER_FOCUS | (1 << 32), 0);
+    str_buf@[0] = STR_SAGR_BRAND;
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, 14, 6), sagr_pack_ext(4, 1, SAGR_COL_BORDER_FOCUS), str_buf, 0);
+    slc_drain_local!(arena, wm);
+
+    // Workspace selector pills [1..4]
+    loop (w:4 = 0 .. SAGR_MAX_WS) [
+        px   = 74 + (w * 30);
+        wcnt = wm@[(slc_ws_off(w) + WS_LENS_COL_CNT)];
+        bcol = SAGR_COL_BORDER_DIM;
+        tcol = SAGR_COL_TEXT_DIM;
+        pbg  = SAGR_COL_PILL_BG;
+        if (wcnt > 0) [
+            tcol = SAGR_COL_ACCENT_GREEN;
+        ]
+        if (w == cur_ws) [
+            bcol = SAGR_COL_BORDER_FOCUS;
+            tcol = SAGR_COL_TEXT_MAIN;
+            pbg  = SAGR_COL_TITLE_FOCUS;
+        ]
+        sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, px, 4), sagr_pack_ext(26, 20, pbg), bcol | (1 << 32), 0);
+        str_buf@[0] = 53 + w;
+        sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, px + 9, 6), sagr_pack_ext(1, 1, tcol), str_buf, 0);
+        slc_drain_local!(arena, wm);
+    ]
+
+    // Active column/layout pill: COL c/N WIDTH MODE
+    wbase = slc_ws_off(cur_ws);
+    cnt   = wm@[(wbase + WS_LENS_COL_CNT)];
+    fc    = wm@[(wbase + WS_LENS_FOCUS_C)];
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, 202, 4), sagr_pack_ext(188, 20, SAGR_COL_PILL_BG), SAGR_COL_BORDER_DIM | (1 << 32), 0);
+    slen = 0;
+    slen = sagr_buf_push_qw!(str_buf, slen, 120, STR_SAGR_COL, 4);
+    if (cnt == 0) [
+        slen = sagr_buf_push_dec!(str_buf, slen, 120, 0);
+    ]
+    if (cnt > 0) [
+        coff = slc_col_off(cur_ws, fc);
+        slen = sagr_buf_push_dec!(str_buf, slen, 120, fc + 1);
+        if (slen < 120) [
+            str_buf@[slen * 1] = 115;
+            slen = slen + 1;
+        ]
+        slen = sagr_buf_push_dec!(str_buf, slen, 120, cnt);
+        if (slen < 120) [
+            str_buf@[slen * 1] = TRG_SPC;
+            slen = slen + 1;
+        ]
+        slen = sagr_buf_push_qw!(str_buf, slen, 120, sagr_width_label_qw(cols_ptr@[(coff + COL_LENS_WIDTH_MOD)]), 3);
+        if (slen < 120) [
+            str_buf@[slen * 1] = TRG_SPC;
+            slen = slen + 1;
+        ]
+        if (cols_ptr@[(coff + COL_LENS_TAB_MODE)] == 0) [
+            slen = sagr_buf_push_qw!(str_buf, slen, 120, STR_SAGR_STACK, 5);
+        ]
+        if (cols_ptr@[(coff + COL_LENS_TAB_MODE)] != 0) [
+            slen = sagr_buf_push_qw!(str_buf, slen, 120, STR_SAGR_TAB, 3);
+        ]
+    ]
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, 210, 6), sagr_pack_ext(slen, 1, SAGR_COL_ACCENT_GOLD), str_buf, 0);
+    slc_drain_local!(arena, wm);
+
+    // Free PMM pages indicator right-aligned
+    pmm = arena@[ARENA_LENS_PMM];
+    free_pg = 0;
+    if (pmm != 0) [
+        free_pg = pmm@[PMM_LENS_FREE_PAGES];
+    ]
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, width - 98, 4), sagr_pack_ext(92, 20, SAGR_COL_PILL_BG), SAGR_COL_BORDER_DIM | (1 << 32), 0);
+    plen = 0;
+    plen = sagr_buf_push_qw!(str_buf, plen, 120, STR_SAGR_PG, 3);
+    plen = sagr_buf_push_dec!(str_buf, plen, 120, free_pg);
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, width - 90, 6), sagr_pack_ext(plen, 1, SAGR_COL_ACCENT_GREEN), str_buf, 0);
+    slc_drain_local!(arena, wm);
+
+    // Keybind hint bar between active pill and PG badge on >= 1000 px screens
+    if (!(width < 1000)) [
+        str_buf@[0] = STR_SAGR_HINT_0;
+        str_buf@[1] = STR_SAGR_HINT_1;
+        str_buf@[2] = STR_SAGR_HINT_2;
+        str_buf@[3] = STR_SAGR_HINT_3;
+        str_buf@[4] = STR_SAGR_HINT_4;
+        str_buf@[5] = STR_SAGR_HINT_5;
+        str_buf@[6] = STR_SAGR_HINT_6;
+        str_buf@[7] = STR_SAGR_HINT_7;
+        str_buf@[8] = STR_SAGR_HINT_8;
+        hlen = (width - 510) >> 3;
+        if (hlen > 72) [
+            hlen = 72;
+        ]
+        if (hlen > 0) [
+            sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, 400, 6), sagr_pack_ext(hlen, 1, SAGR_COL_TEXT_DIM), str_buf, 0);
+            slc_drain_local!(arena, wm);
+        ]
+    ]
+    ret 0;
+]
+
+fn sagr_render_pane_tile!(arena, wm, col_idx, row_idx, pane_id, is_focused) [
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    cols_ptr  = wm@[WM_COLS_PTR];
+    panes_ptr = wm@[WM_PANES_PTR];
+    width     = disp_ctrl@[DISP_LENS_WIDTH];
+    height    = disp_ctrl@[DISP_LENS_HEIGHT];
+    ws        = wm@[WM_CUR_WS];
+
+    xywh = wm + (WM_RECT_TMP << 3);
+    fx = xywh@[0];
+    fy = xywh@[1];
+    fw = xywh@[2];
+    fh = xywh@[3];
+
+    coff     = slc_col_off(ws, col_idx);
+    tab_mode = cols_ptr@[(coff + COL_LENS_TAB_MODE)];
+    pcnt     = cols_ptr@[(coff + COL_LENS_PANE_CNT)];
+    focus_p  = cols_ptr@[(coff + COL_LENS_FOCUS_P)];
+
+    body_clip = sagr_pack_clip(0, SAGR_BAR_H, width, height - SAGR_BAR_H);
+
+    b_col = SAGR_COL_BORDER_DIM;
+    t_bg  = SAGR_COL_TITLE_IDLE;
+    t_fg  = SAGR_COL_TEXT_DIM;
+    if (is_focused != 0) [
+        b_col = SAGR_COL_BORDER_FOCUS;
+        t_bg  = SAGR_COL_TITLE_FOCUS;
+        t_fg  = SAGR_COL_TEXT_MAIN;
+    ]
+
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER | SAGR_FLAG_CLIP, fx, fy), sagr_pack_ext(fw, fh, SAGR_COL_PANE_BG), b_col | (SAGR_BORDER_PX << 32), body_clip);
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_CLIP, fx + SAGR_BORDER_PX, fy + SAGR_BORDER_PX), sagr_pack_ext(fw - (SAGR_BORDER_PX << 1), SAGR_TITLE_H, t_bg), 0, body_clip);
+
+    str_buf  = wm + (WM_STR_BUF << 3);
+    pbase    = pane_id << 3;
+    title_qw = panes_ptr@[(pbase + PANE_LENS_TITLE)];
+    if (title_qw == 0) [
+        title_qw = STR_SAGR_PANE;
+    ]
+    tlen = sagr_buf_push_qw!(str_buf, 0, 120, title_qw, 8);
+    actual_len = 0;
+    loop (ti:8 = 0 .. tlen) [
+        if ((str_buf@[ti * 1] & 255) != 0) [
+            actual_len = ti + 1;
+        ]
+    ]
+    if (actual_len > 0) [
+        tclip = sagr_pack_clip(fx + 6, fy + 2, fw - 12, SAGR_TITLE_H);
+        sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, SAGR_FLAG_CLIP, fx + 8, fy + 5), sagr_pack_ext(actual_len, 1, t_fg), str_buf, tclip);
+    ]
+    slc_drain_local!(arena, wm);
+
+    // If tabbed multi-pane column, show right-aligned tab index badge e.g. [TAB 1/2]
+    if ((tab_mode != 0) & (pcnt > 1) & (fw > 110)) [
+        blen = 0;
+        blen = sagr_buf_push_qw!(str_buf, blen, 120, STR_SAGR_TAB, 3);
+        if (blen < 120) [
+            str_buf@[blen * 1] = TRG_SPC;
+            blen = blen + 1;
+        ]
+        blen = sagr_buf_push_dec!(str_buf, blen, 120, focus_p + 1);
+        if (blen < 120) [
+            str_buf@[blen * 1] = 115;
+            blen = blen + 1;
+        ]
+        blen = sagr_buf_push_dec!(str_buf, blen, 120, pcnt);
+        tclip2 = sagr_pack_clip(fx + 6, fy + 2, fw - 12, SAGR_TITLE_H);
+        sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, SAGR_FLAG_CLIP, fx + fw - (blen << 3) - 10, fy + 5), sagr_pack_ext(blen, 1, SAGR_COL_ACCENT_GOLD), str_buf, tclip2);
+        slc_drain_local!(arena, wm);
+    ]
+
+    cx = fx + SAGR_BORDER_PX;
+    cy = fy + SAGR_BORDER_PX + SAGR_TITLE_H;
+    cw = fw - (SAGR_BORDER_PX << 1);
+    ch = fh - (SAGR_BORDER_PX << 1) - SAGR_TITLE_H;
+    if ((cw > 16) & (ch > 16)) [
+        slot   = panes_ptr@[(pbase + PANE_LENS_SLOT)];
+        pstate = panes_ptr@[(pbase + PANE_LENS_STATE)];
+        if ((slot != 0) & (pstate != 0)) [
+            pkt = wm + (WM_PANE_PKT << 3);
+            pkt@[PANE_PKT_OP]    = PANE_OP_RENDER;
+            pkt@[PANE_PKT_ARENA] = arena;
+            pkt@[PANE_PKT_STATE] = pstate;
+            pkt@[PANE_PKT_ARG0]  = sagr_pack_clip(cx, cy, cw, ch);
+            pkt@[PANE_PKT_ARG1]  = is_focused;
+            pkt@[PANE_PKT_TITLE] = 0;
+            exocall!(arena, EXOCALL_SLOT_CALL, slot, pkt, 0, 0);
+            if (pkt@[PANE_PKT_TITLE] != 0) [
+                panes_ptr@[(pbase + PANE_LENS_TITLE)] = pkt@[PANE_PKT_TITLE];
+            ]
+        ]
+        if ((slot == 0) | (pstate == 0)) [
+            pclip = sagr_pack_clip(cx, cy, cw, ch);
+            plen = sagr_buf_push_qw!(str_buf, 0, 120, STR_SAGR_COL, 4);
+            plen = sagr_buf_push_dec!(str_buf, plen, 120, col_idx + 1);
+            sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, SAGR_FLAG_CLIP, cx + 12, cy + 12), sagr_pack_ext(plen, 1, t_fg), str_buf, pclip);
+        ]
+    ]
+    // Drain ring immediately after EVERY pane to prevent 256-slot overflow
+    slc_drain_local!(arena, wm);
+    ret 0;
+]
+
+fn sagr_render_frame!(arena, wm) [
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    cols_ptr  = wm@[WM_COLS_PTR];
+    width     = disp_ctrl@[DISP_LENS_WIDTH];
+    height    = disp_ctrl@[DISP_LENS_HEIGHT];
+    ws        = wm@[WM_CUR_WS];
+
+    // 1. Desktop background & top bar
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, 0, 0, SAGR_BAR_H), sagr_pack_ext(width, height - SAGR_BAR_H, SAGR_COL_DESKTOP_BG), 0, 0);
+    slc_drain_local!(arena, wm);
+    sagr_render_topbar!(arena, disp_ctrl, wm, cols_ptr, width);
+
+    // 2. Render visible columns only (strict off-screen culling)
+    wbase    = slc_ws_off(ws);
+    col_cnt  = wm@[(wbase + WS_LENS_COL_CNT)];
+    focus_c  = wm@[(wbase + WS_LENS_FOCUS_C)];
+    scroll_x = wm@[(wbase + WS_LENS_SCROLL_X)];
+    xywh     = wm + (WM_RECT_TMP << 3);
+
+    if (col_cnt == 0) [
+        str_buf = wm + (WM_STR_BUF << 3);
+        str_buf@[0] = STR_SAGR_NO_PANES;
+        sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, 0, (width >> 1) - 32, height >> 1), sagr_pack_ext(8, 1, SAGR_COL_TEXT_DIM), str_buf, 0);
+        slc_drain_local!(arena, wm);
+    ]
+
+    loop (c:16 = 0 .. col_cnt) [
+        coff  = slc_col_off(ws, c);
+        col_x = cols_ptr@[(coff + COL_LENS_X)];
+        col_w = cols_ptr@[(coff + COL_LENS_W)];
+        if (slc_is_col_visible(col_x, col_w, scroll_x, width) != 0) [
+            pcnt     = cols_ptr@[(coff + COL_LENS_PANE_CNT)];
+            focus_p  = cols_ptr@[(coff + COL_LENS_FOCUS_P)];
+            tab_mode = cols_ptr@[(coff + COL_LENS_TAB_MODE)];
+            if (tab_mode == 0) [
+                loop (r:3 = 0 .. pcnt) [
+                    if (slc_pane_rect!(cols_ptr, ws, c, r, scroll_x, height, xywh) != 0) [
+                        pane_id = cols_ptr@[(coff + COL_LENS_PANE_BASE + r)];
+                        is_foc  = (c == focus_c) & (r == focus_p);
+                        sagr_render_pane_tile!(arena, wm, c, r, pane_id, is_foc);
+                    ]
+                ]
+            ]
+            if (tab_mode != 0) [
+                if ((pcnt > 0) & (slc_pane_rect!(cols_ptr, ws, c, focus_p, scroll_x, height, xywh) != 0)) [
+                    pane_id = cols_ptr@[(coff + COL_LENS_PANE_BASE + focus_p)];
+                    is_foc  = (c == focus_c);
+                    sagr_render_pane_tile!(arena, wm, c, focus_p, pane_id, is_foc);
+                ]
+            ]
+        ]
+    ]
+
+    // 3. Final COMMIT & dirty 16x16 AVX-512 tile flush
+    seq = wm@[WM_FRAME_SEQ] + 1;
+    wm@[WM_FRAME_SEQ] = seq;
+    sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_COMMIT, 0, 0, 0), 0, seq, 0);
+    slc_drain_local!(arena, wm);
+    wm@[WM_DIRTY] = 0;
+    ret 0;
+]
+

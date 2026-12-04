@@ -1,0 +1,137 @@
+// ==========================================
+// slc/sys/entry.sinc
+// Sovereign SLC (Simple Linear Compositor) Main Event Loop (Strict Law 15)
+// ==========================================
+
+fn main!(arena) [
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    ring_ptr  = arena@[ARENA_LENS_RING];
+    bi        = arena@[ARENA_LENS_BOOT_INFO];
+    table     = arena@[ARENA_LENS_LIT_TABLE];
+    if ((disp_ctrl == 0) | (ring_ptr == 0) | (bi == 0) | (table == 0)) [
+        ret 1;
+    ]
+
+    wm = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    if (wm == 0) [
+        ret 2;
+    ]
+    loop (i:512 = 0 .. 512) [
+        wm@[i] = 0;
+    ]
+
+    ctx          = wm + (WM_SURF_CTX << 3);
+    cols_ptr     = exocall!(arena, EXOCALL_PMM_ALLOC, 2, 0, 0, 0);
+    panes_ptr    = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    tile_mask    = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    loom_mask    = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    rect_batch   = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    sagr_scratch = exocall!(arena, EXOCALL_PMM_ALLOC, SAGR_SCRATCH_PAGES, 0, 0, 0);
+
+    wm@[WM_COLS_PTR]             = cols_ptr;
+    wm@[WM_PANES_PTR]            = panes_ptr;
+    wm@[WM_TILE_MASK]            = tile_mask;
+    ctx@[SLC_CTX_TILE_MASK]      = tile_mask;
+    ctx@[SLC_CTX_LOOM_MASK]      = loom_mask;
+    ctx@[SLC_CTX_RECT_BATCH]     = rect_batch;
+    ctx@[SLC_CTX_SAGR_SCRATCH]   = sagr_scratch;
+    if ((cols_ptr == 0) | (panes_ptr == 0) | (tile_mask == 0) | (loom_mask == 0) | (rect_batch == 0) | (sagr_scratch == 0)) [
+        sagr_cleanup_wm!(arena, wm);
+        ret 2;
+    ]
+
+    ext_buf = arena@[ARENA_LENS_META_BUF] + 512;
+    if ((slot_is_occupied(table, 3) != 0) | (case_find_artifact!(arena, FILE_SAGR_SAFE_0, FILE_SAGR_SAFE_1, ext_buf) != 0)) [
+        sagr_cleanup_wm!(arena, wm);
+        ret 4;
+    ]
+    if (case_entry_type(ext_buf@[CASE_EXT_META]) != CASE_TYPE_SAFE) [
+        sagr_cleanup_wm!(arena, wm);
+        ret 4;
+    ]
+    if (exocall!(arena, EXOCALL_SLOT_LOAD, 3, ext_buf@[CASE_EXT_PG] << 3, ext_buf@[CASE_EXT_PAGES] << 3, ext_buf@[CASE_EXT_HASH]) != LIT_EXIT_OK) [
+        sagr_cleanup_wm!(arena, wm);
+        ret 4;
+    ]
+
+    ctx@[SLC_CTX_DISP_CTRL] = disp_ctrl;
+    ctx@[SLC_CTX_FONT_PTR]  = bi@[BOOT_LENS_FONT_BASE];
+    ctx@[SLC_CTX_SAGR_SLOT] = 3;
+    ctx@[SLC_CTX_OUT_CMD]   = wm + (WM_CMD_TMP << 3);
+
+    loop (z:512 = 0 .. 512) [
+        panes_ptr@[z] = 0;
+    ]
+    loop (j:1024 = 0 .. 1024) [
+        cols_ptr@[j] = 0;
+    ]
+    tile_clear_all!(tile_mask);
+
+    wm@[WM_RUNNING] = 1;
+    wm@[WM_DIRTY]   = 1;
+    if (case_find_artifact!(arena, FILE_GUI_LIVE_0, 0, ext_buf) == 0) [
+        wm@[WM_LIVE_MODE] = 1;
+    ]
+
+    // Initial workspace 0 strip: spawn primary shell pane (+ sysmon if available)
+    sagr_spawn_pane!(arena, wm, SAGR_KIND_SHELL);
+    if (wm@[WM_LIVE_MODE] != 0) [
+        if (case_find_artifact!(arena, FILE_SYSMON_SAFE_0, FILE_SYSMON_SAFE_1, ext_buf) == 0) [
+            sagr_spawn_pane!(arena, wm, SAGR_KIND_SYSMON);
+            slc_focus_col!(wm, cols_ptr, 0, -1, disp_ctrl@[DISP_LENS_WIDTH]);
+        ]
+    ]
+    sagr_render_frame!(arena, wm);
+
+    if (wm@[WM_LIVE_MODE] == 0) [
+        exit_res = 0;
+        if (disp_ctrl@[DISP_LENS_FRAME_SEQ] < 1) [
+            exit_res = 3;
+        ]
+        sagr_cleanup_wm!(arena, wm);
+        ret exit_res;
+    ]
+
+    loop (tick:1000000000 = 0 .. 1000000000) [
+        if (wm@[WM_RUNNING] == 0) [
+            sagr_cleanup_wm!(arena, wm);
+            ret 0;
+        ]
+
+        exocall!(arena, EXOCALL_INPUT_POLL, 0, 0, 0, 0);
+        has_evt = 0;
+        loop (ev_batch:32 = 0 .. 32) [
+            evt = ring_pop!(ring_ptr);
+            if (!(evt < 0)) [
+                has_evt = 1;
+                sagr_handle_key!(arena, wm, evt);
+            ]
+        ]
+
+        if (wm@[WM_RUNNING] == 0) [
+            sagr_cleanup_wm!(arena, wm);
+            ret 0;
+        ]
+
+        ws    = wm@[WM_CUR_WS];
+        moved = slc_step_camera!(wm, ws);
+        if (moved != 0) [
+            wm@[WM_DIRTY] = 1;
+        ]
+        if (wm@[WM_DIRTY] != 0) [
+            sagr_render_frame!(arena, wm);
+        ]
+
+        wbase   = slc_ws_off(ws);
+        is_anim = wm@[(wbase + WS_LENS_SCROLL_X)] != wm@[(wbase + WS_LENS_TARGET_X)];
+        if (is_anim != 0) [
+            exocall!(arena, EXOCALL_SLEEP_US, 16666, 1, 0, 0);
+        ]
+        if ((is_anim == 0) & (has_evt == 0)) [
+            exocall!(arena, EXOCALL_SLEEP_US, 10000000, 1, 0, 0);
+        ]
+    ]
+
+    sagr_cleanup_wm!(arena, wm);
+    ret 0;
+]

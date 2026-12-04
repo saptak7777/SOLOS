@@ -66,8 +66,16 @@ cp "$ROOT_DIR/shark/data/font_trg_terminus.bin" "$ESP_DIR/EFI/SOLOS/FONT.BIN"
 # Compile Hardware Invariant Proof Cell (selftest.safe at LBA 200)
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/selftest/build.staff" "$BUILD_DIR/selftest.safe"
 
-# Compile resident compositor, shell pane, sysmon pane, service supervisor, coreutils, and bare-metal compiler cell
-"$ROOT_DIR/bin/staff" "$ROOT_DIR/sagr/build.staff" "$BUILD_DIR/sagr.safe"
+# Compile resident WM, swappable ../SAGR Loom cell, panes, service supervisor, coreutils, and compiler cell
+"$ROOT_DIR/bin/staff" "$ROOT_DIR/slc/build.staff" "$BUILD_DIR/slc.safe"
+SAGR_WS="$BUILD_DIR/sagr_cell_ws"
+rm -rf "$SAGR_WS"
+mkdir -p "$SAGR_WS/steel/sys"
+cp -r "$ROOT_DIR/../SAGR/sagr" "$SAGR_WS/sagr"
+cp "$ROOT_DIR/../SAGR/steel/sys/arena.sinc" "$SAGR_WS/steel/sys/arena.sinc"
+cp -r "$ROOT_DIR/spine" "$SAGR_WS/spine"
+cp -r "$ROOT_DIR/sagr_cell" "$SAGR_WS/sagr_cell"
+(cd "$SAGR_WS" && "$ROOT_DIR/bin/staff" "sagr_cell/build.staff" "$BUILD_DIR/sagr.safe")
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/lit_shell/build.staff" "$BUILD_DIR/lit_shell.safe"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/coreutils/sysmon/build.staff" "$BUILD_DIR/sysmon.safe"
 "$ROOT_DIR/bin/staff" "$ROOT_DIR/minit/build.staff" "$BUILD_DIR/minit.safe"
@@ -131,6 +139,7 @@ with open('$DISK_IMG', 'r+b') as f:
     v1_data       = open('$BUILD_DIR/v1.safe', 'rb').read()
     v2_data       = open('$BUILD_DIR/v2.safe', 'rb').read()
     minit_data    = open('$BUILD_DIR/minit.safe', 'rb').read()
+    slc_data      = open('$BUILD_DIR/slc.safe', 'rb').read()
     sagr_data     = open('$BUILD_DIR/sagr.safe', 'rb').read()
     shell_data    = open('$BUILD_DIR/lit_shell.safe', 'rb').read()
     sysmon_data   = open('$BUILD_DIR/sysmon.safe', 'rb').read()
@@ -164,6 +173,7 @@ with open('$DISK_IMG', 'r+b') as f:
         (1, 8478446585722159, 0, v1_data),
         (1, 8478446585722415, 0, v2_data),
         (1, 1886160714249740838, 7711, minit_data),
+        (1, 2170482325943231788, 0, slc_data),
         (1, 2241153230432115244, 30, sagr_data),
         (1, 2674611705646752293, 33118931975461, shell_data),
         (1, 3241790360169230892, 1974042, sysmon_data),
@@ -625,7 +635,7 @@ fi
 # Gate 19: minit Service Supervision, Bitmask DAG & 3-Layer Handoff
 # ------------------------------------------------------------------------------
 # Verified via Slot 0 minit (2048) resolving cycle self-test (-1),
-# running Slot 1 (selftest -> 0, ONESHOT) -> Slot 2 (sagr -> 0, CRITICAL)
+# running Slot 1 (selftest -> 0, ONESHOT) -> Slot 2 (slc.safe -> Slot 3 sagr.safe, CRITICAL)
 # with 3-tier nested zero-leak PMM parity
 set +e
 "$QEMU" \
@@ -640,7 +650,7 @@ MINIT_EXIT=$?
 set -e
 
 if [[ $MINIT_EXIT -eq 85 ]]; then
-    pass "Gate 19: minit Service Supervision, Bitmask DAG & 3-Layer Zero-Leak Handoff" "Slot 0 minit -> DAG (Slot 1 -> Slot 2 sagr.safe) -> 3-tier parity [PASS]"
+    pass "Gate 19: minit Service Supervision, Bitmask DAG & 3-Layer Zero-Leak Handoff" "Slot 0 minit -> DAG (Slot 1 -> Slot 2 slc.safe -> Slot 3 sagr.safe) -> 3-tier parity [PASS]"
 else
     fail "Gate 19: minit Service Supervision, Bitmask DAG & 3-Layer Zero-Leak Handoff" "Expected exit 85, got $MINIT_EXIT"
 fi

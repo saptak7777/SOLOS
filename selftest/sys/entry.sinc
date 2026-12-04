@@ -891,13 +891,16 @@ fn test_gui_phase1!(arena) [
 ]
 
 fn test_sagr_raster!(arena) [
-    bi = arena@[ARENA_LENS_BOOT_INFO];
-    pmm = arena@[ARENA_LENS_PMM];
+    bi       = arena@[ARENA_LENS_BOOT_INFO];
+    pmm      = arena@[ARENA_LENS_PMM];
+    table    = arena@[ARENA_LENS_LIT_TABLE];
     font_ptr = bi@[BOOT_LENS_FONT_BASE];
-    if ((font_ptr == 0) | (pmm == 0)) [ ret 46; ]
+    if ((font_ptr == 0) | (pmm == 0) | (table == 0)) [
+        ret 46;
+    ]
     free0 = pmm@[PMM_LENS_FREE_PAGES];
 
-    // Allocate synthetic 69x20 surface (stride=304 > 69*4=276; odd width + clipped right/bottom tiles)
+    // Part A: Clipped non-16-aligned edge flush, BLIT_SURFACE, bitmap GLYPH_RUN & ring wrap (69x20, stride=304)
     ctrl      = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
     ring      = exocall!(arena, EXOCALL_PMM_ALLOC, SAGR_CMD_RING_PAGES, 0, 0, 0);
     tile_mask = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
@@ -922,13 +925,22 @@ fn test_sagr_raster!(arena) [
     ctrl@[DISP_LENS_HEIGHT]   = 20;
     ctrl@[DISP_LENS_STRIDE]   = 304;
 
-    out_cmd = scratch;
-    str_buf = scratch + 64;
+    out_cmd  = scratch;
+    str_buf  = scratch + 64;
     str_buf@[0] = 0; // 'A' (TRG 0)
     src_surf = scratch + 128;
-    src_col = 11259375; // 0x00ABCDEF
+    src_col  = 11259375; // 0x00ABCDEF
     src_surf@[0] = (src_col << 32) | src_col;
     src_surf@[1] = (src_col << 32) | src_col;
+    ctx      = scratch + 256;
+    ctx@[SLC_CTX_DISP_CTRL]    = ctrl;
+    ctx@[SLC_CTX_FONT_PTR]     = font_ptr;
+    ctx@[SLC_CTX_TILE_MASK]    = tile_mask;
+    ctx@[SLC_CTX_LOOM_MASK]    = 0;
+    ctx@[SLC_CTX_RECT_BATCH]   = 0;
+    ctx@[SLC_CTX_SAGR_SLOT]    = 0;
+    ctx@[SLC_CTX_SAGR_SCRATCH] = 0;
+    ctx@[SLC_CTX_OUT_CMD]      = out_cmd;
 
     err = 0;
     // Batch 1: 150 DAMAGE_RECT commands -> drained incrementally before Batch 2
@@ -937,47 +949,52 @@ fn test_sagr_raster!(arena) [
             err = 46;
         ]
     ]
-    d1 = sagr_drain_ring!(ctrl, font_ptr, tile_mask, out_cmd);
-    if (d1 != 150) [ err = 46; ]
+    d1 = slc_drain_ring!(arena, ctx);
+    if (d1 != 150) [
+        err = 46;
+    ]
 
-    // Batch 2 (> 256 cumulative across ring wrap): fill 69x20, bordered rect, negative-x clip, blit, glyph, damage, commit
+    // Batch 2 (> 256 cumulative across ring wrap): blit, glyph, damage, commit
     loop (b2:150 = 0 .. 150) [
         if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_DAMAGE_RECT, 0, 64, 16), sagr_pack_ext(5, 4, 0), 0, 0) != 0) [
             err = 47;
         ]
     ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_RECT, 0, 0, 0), sagr_pack_ext(69, 20, 1122867), 0, 0) != 0) [ err = 47; ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, 2, 2), sagr_pack_ext(10, 6, 2236962), 16777215 | (1 << 32), 0) != 0) [ err = 47; ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_RECT, 0, -2, -1), sagr_pack_ext(6, 4, 4478310), 0, 0) != 0) [ err = 47; ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_BLIT_SURFACE, 0, 67, 18), sagr_pack_ext(2, 2, 8), src_surf, 0) != 0) [ err = 47; ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, SAGR_FLAG_OPAQUE_BG, 16, 0), sagr_pack_ext(1, 1, 16777215), str_buf, 1122867) != 0) [ err = 47; ]
-    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_COMMIT, 0, 0, 0), 0, 99, 0) != 0) [ err = 47; ]
+    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_BLIT_SURFACE, 0, 67, 18), sagr_pack_ext(2, 2, 8), src_surf, 0) != 0) [
+        err = 47;
+    ]
+    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_GLYPH_RUN, SAGR_FLAG_OPAQUE_BG, 16, 0), sagr_pack_ext(1, 1, 16777215), str_buf, 1122867) != 0) [
+        err = 47;
+    ]
+    if (sagr_ring_push!(ctrl, sagr_pack_hdr(SAGR_CMD_COMMIT, 0, 0, 0), 0, 99, 0) != 0) [
+        err = 47;
+    ]
 
-    d2 = sagr_drain_ring!(ctrl, font_ptr, tile_mask, out_cmd);
-    if ((d2 != 156) | (ctrl@[DISP_LENS_CMD_DROPPED] != 0) | (ctrl@[DISP_LENS_FRAME_SEQ] != 99)) [
+    d2 = slc_drain_ring!(arena, ctx);
+    if ((d2 != 153) | (ctrl@[DISP_LENS_CMD_DROPPED] != 0) | (ctrl@[DISP_LENS_FRAME_SEQ] != 99)) [
         err = 48;
     ]
 
-    // Verify front_fb interior, odd right edge (x=68), bottom-right blit (68, 19), glyph 'A', and untouched stride/height sentinels
-    px_0_0   = front_fb@[0] & 4294967295;               // 0x00445566 (4478310) from clipped (-2,-1,6,4)
-    px_4_2   = front_fb@[((2 * 304 + 16) >> 3)] & 4294967295; // border 16777215 at x=4, y=2 (outside clipped Rec 3)
-    px_68_0  = front_fb@[((0 * 304 + 68 * 4) >> 3)] & 4294967295; // odd right pixel x=68: 1122867
-    pad_0    = front_fb@[((0 * 304 + 276) >> 3)];        // first u64 padding after 69 px: top 32 bits must remain 0x11223344
-    px_68_19 = front_fb@[((19 * 304 + 68 * 4) >> 3)] & 4294967295; // blit at (67..68, 18..19): src_col (11259375)
-    row20    = front_fb@[((20 * 304) >> 3)];             // below height=20 must stay sentinel
-    if (px_0_0 != 4478310) [ err = 51; ]
-    if (px_4_2 != 16777215) [ err = 52; ]
-    if (px_68_0 != 1122867) [ err = 53; ]
-    if (px_68_19 != src_col) [ err = 54; ]
-    if (row20 != sentinel) [ err = 55; ]
-    if (((pad_0 >> 32) & 4294967295) != ((sentinel >> 32) & 4294967295)) [ err = 56; ]
-    // Verify 'A' glyph foreground pixel rendered cleanly at (16..23, 0..15) onto front_fb
+    pad_0    = front_fb@[((0 * 304 + 276) >> 3)];
+    px_68_19 = front_fb@[((19 * 304 + 68 * 4) >> 3)] & 4294967295;
+    row20    = front_fb@[((20 * 304) >> 3)];
+    if (px_68_19 != src_col) [
+        err = 54;
+    ]
+    if (row20 != sentinel) [
+        err = 55;
+    ]
+    if (((pad_0 >> 32) & 4294967295) != ((sentinel >> 32) & 4294967295)) [
+        err = 56;
+    ]
     has_fg = 0;
     loop (gy:16 = 0 .. 16) [
-        q = front_fb@[((gy * 304 + 16 * 4) >> 3)];
+        q  = front_fb@[((gy * 304 + 16 * 4) >> 3)];
         p0 = q & 4294967295;
         p1 = (q >> 32) & 4294967295;
-        if ((p0 == 16777215) | (p1 == 16777215)) [ has_fg = 1; ]
+        if ((p0 == 16777215) | (p1 == 16777215)) [
+            has_fg = 1;
+        ]
     ]
     if ((has_fg == 0) | (tile_is_dirty(tile_mask, 0) != 0) | (tile_is_dirty(tile_mask, 9) != 0)) [
         err = 50;
@@ -989,36 +1006,182 @@ fn test_sagr_raster!(arena) [
     exocall!(arena, EXOCALL_PMM_FREE, front_fb, 2, 0, 0);
     exocall!(arena, EXOCALL_PMM_FREE, back_fb, 2, 0, 0);
     exocall!(arena, EXOCALL_PMM_FREE, scratch, 1, 0, 0);
-    if (err != 0) [ ret err; ]
+    if (err != 0) [
+        ret err;
+    ]
 
-    if (pmm@[PMM_LENS_FREE_PAGES] != free0) [ ret 50; ]
+    // Part B: Live swappable ../SAGR Loom cell test (Slot 3 sagr.safe, 80x32, padded stride=384, 120->5 remap)
+    meta_buf = arena@[ARENA_LENS_META_BUF];
+    split0   = meta_buf@[3];
+    ext_buf  = meta_buf + 512;
+    if ((slot_is_occupied(table, 3) != 0) | (case_find_artifact!(arena, FILE_SAGR_SAFE_0, FILE_SAGR_SAFE_1, ext_buf) != 0)) [
+        ret 46;
+    ]
+    if (exocall!(arena, EXOCALL_SLOT_LOAD, 3, ext_buf@[CASE_EXT_PG] << 3, ext_buf@[CASE_EXT_PAGES] << 3, ext_buf@[CASE_EXT_HASH]) != LIT_EXIT_OK) [
+        ret 46;
+    ]
+
+    ctrl2      = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    ring2      = exocall!(arena, EXOCALL_PMM_ALLOC, SAGR_CMD_RING_PAGES, 0, 0, 0);
+    tmask2     = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    lmask2     = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    rbatch2    = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    sscratch2  = exocall!(arena, EXOCALL_PMM_ALLOC, SAGR_SCRATCH_PAGES, 0, 0, 0);
+    front2     = exocall!(arena, EXOCALL_PMM_ALLOC, 3, 0, 0, 0);
+    back2      = exocall!(arena, EXOCALL_PMM_ALLOC, 3, 0, 0, 0);
+    stape2     = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    ctx2       = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
+    if ((ctrl2 == 0) | (ring2 == 0) | (tmask2 == 0) | (lmask2 == 0) | (rbatch2 == 0) | (sscratch2 == 0) | (front2 == 0) | (back2 == 0) | (stape2 == 0) | (ctx2 == 0)) [
+        exocall!(arena, EXOCALL_SLOT_UNLOAD, 3, 0, 0, 0);
+        ret 46;
+    ]
+
+    loop (z2:1536 = 0 .. 1536) [
+        front2@[z2] = sentinel;
+        back2@[z2]  = sentinel;
+    ]
+    tile_clear_all!(tmask2);
+    sagr_ring_init!(ctrl2, ring2);
+    ctrl2@[DISP_LENS_FRONT_FB] = front2;
+    ctrl2@[DISP_LENS_BACK_FB]  = back2;
+    ctrl2@[DISP_LENS_WIDTH]    = 80;
+    ctrl2@[DISP_LENS_HEIGHT]   = 32;
+    ctrl2@[DISP_LENS_STRIDE]   = 384;
+
+    ctx2@[SLC_CTX_DISP_CTRL]    = ctrl2;
+    ctx2@[SLC_CTX_FONT_PTR]     = font_ptr;
+    ctx2@[SLC_CTX_TILE_MASK]    = tmask2;
+    ctx2@[SLC_CTX_LOOM_MASK]    = lmask2;
+    ctx2@[SLC_CTX_RECT_BATCH]   = rbatch2;
+    ctx2@[SLC_CTX_SAGR_SLOT]    = 3;
+    ctx2@[SLC_CTX_SAGR_SCRATCH] = sscratch2;
+    ctx2@[SLC_CTX_OUT_CMD]      = ctx2 + 256;
+
+    // Raw .stape solid green square at tile (tx=2, ty=1): x=32..48, y=16..32, col=0xFF0055AA
+    stape2@[0] = (1398030672 << 32) | 2;
+    loop (sh:7 = 1 .. 8) [
+        stape2@[sh] = 0;
+    ]
+    // Cord 0: left edge down (8192, 4096) -> (8192, 8192), tx_span=(2<<8)|2 = 514, row_mask=2
+    stape2@[8]  = (1 << 56) | (514 << 32) | 4278212010;
+    stape2@[9]  = (8192 << 32) | 4096;
+    stape2@[10] = (8192 << 32) | 8192;
+    stape2@[11] = 2;
+    // Cord 1: right edge up (12288, 8192) -> (12288, 4096), tx_span=(3<<8)|3 = 771, row_mask=2
+    stape2@[12] = (1 << 56) | (771 << 32) | 4278212010;
+    stape2@[13] = (12288 << 32) | 8192;
+    stape2@[14] = (12288 << 32) | 4096;
+    stape2@[15] = 2;
+
+    if (sagr_ring_push!(ctrl2, sagr_pack_hdr(SAGR_CMD_RECT, 0, 0, 0), sagr_pack_ext(80, 32, 1122867), 0, 0) != 0) [
+        err = 49;
+    ]
+    if (sagr_ring_push!(ctrl2, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_BORDER, 2, 2), sagr_pack_ext(10, 6, 2236962), 11259375 | (1 << 32), 0) != 0) [
+        err = 49;
+    ]
+    if (sagr_ring_push!(ctrl2, sagr_pack_hdr(SAGR_CMD_RECT, 0, -2, -1), sagr_pack_ext(6, 4, 4478310), 0, 0) != 0) [
+        err = 49;
+    ]
+    if (sagr_ring_push!(ctrl2, sagr_pack_hdr(SAGR_CMD_STAPE, 0, 0, 0), 128, stape2, 0) != 0) [
+        err = 49;
+    ]
+    if (sagr_ring_push!(ctrl2, sagr_pack_hdr(SAGR_CMD_COMMIT, 0, 0, 0), 0, 100, 0) != 0) [
+        err = 49;
+    ]
+
+    d3 = slc_drain_ring!(arena, ctx2);
+    if ((d3 != 5) | (ctrl2@[DISP_LENS_FRAME_SEQ] != 100)) [
+        err = 49;
+    ]
+
+    l_0_0  = front2@[0] & 16777215;
+    l_4_2  = (front2@[((2 * 384 + 16) >> 3)] & 4294967295) & 16777215;
+    l_4_4  = (front2@[((4 * 384 + 16) >> 3)] & 4294967295) & 16777215;
+    l_79_0 = (front2@[((0 * 384 + 79 * 4) >> 3)] >> 32) & 16777215;
+    l_st   = (front2@[((20 * 384 + 36 * 4) >> 3)] & 4294967295) & 16777215;
+    l_pad  = front2@[((0 * 384 + 320) >> 3)];
+    if (l_0_0 != 4478310) [
+        err = 51;
+    ]
+    if (l_4_2 != 11259375) [
+        err = 52;
+    ]
+    if (l_4_4 != 2236962) [
+        err = 53;
+    ]
+    if (l_79_0 != 1122867) [
+        err = 55;
+    ]
+    if (l_st != 21930) [
+        err = 56;
+    ]
+    if (l_pad != sentinel) [
+        err = 56;
+    ]
+
+    exocall!(arena, EXOCALL_PMM_FREE, ctrl2, 1, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, ring2, SAGR_CMD_RING_PAGES, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, tmask2, 1, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, lmask2, 1, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, rbatch2, 1, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, sscratch2, SAGR_SCRATCH_PAGES, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, front2, 3, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, back2, 3, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, stape2, 1, 0, 0);
+    exocall!(arena, EXOCALL_PMM_FREE, ctx2, 1, 0, 0);
+    exocall!(arena, EXOCALL_SLOT_UNLOAD, 3, 0, 0, 0);
+
+    if (err != 0) [
+        ret err;
+    ]
+    split_delta = meta_buf@[3] - split0;
+    if ((pmm@[PMM_LENS_FREE_PAGES] + split_delta) != free0) [
+        ret 50;
+    ]
     ret 0;
 ]
 
-fn test_niri_layout!(arena) [
+fn test_slc_layout!(arena) [
     pmm = arena@[ARENA_LENS_PMM];
-    if (pmm == 0) [ ret 57; ]
+    if (pmm == 0) [
+        ret 57;
+    ]
     free0 = pmm@[PMM_LENS_FREE_PAGES];
 
     wm       = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
     cols_ptr = exocall!(arena, EXOCALL_PMM_ALLOC, 2, 0, 0, 0);
     xywh     = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
-    if ((wm == 0) | (cols_ptr == 0) | (xywh == 0)) [ ret 57; ]
+    if ((wm == 0) | (cols_ptr == 0) | (xywh == 0)) [
+        ret 57;
+    ]
 
-    loop (i:512 = 0 .. 512) [ wm@[i] = 0; xywh@[i] = 0; ]
-    loop (j:1024 = 0 .. 1024) [ cols_ptr@[j] = 0; ]
+    loop (i:512 = 0 .. 512) [
+        wm@[i] = 0;
+        xywh@[i] = 0;
+    ]
+    loop (j:1024 = 0 .. 1024) [
+        cols_ptr@[j] = 0;
+    ]
 
     sw = 1280;
     sh = 800;
     err = 0;
 
     // 1. Insert 4 columns of width_mode=1 (1/2 screen = 628 px -> 4 cols push target_scroll_x > 1280)
-    if (niri_insert_col!(wm, cols_ptr, 0, -1, 10, 1, sw) != 0) [ err = 57; ]
-    if (niri_insert_col!(wm, cols_ptr, 0, 0,  11, 1, sw) != 1) [ err = 57; ]
-    if (niri_insert_col!(wm, cols_ptr, 0, 1,  12, 1, sw) != 2) [ err = 57; ]
-    if (niri_insert_col!(wm, cols_ptr, 0, 2,  13, 1, sw) != 3) [ err = 57; ]
+    if (slc_insert_col!(wm, cols_ptr, 0, -1, 10, 1, sw) != 0) [
+        err = 57;
+    ]
+    if (slc_insert_col!(wm, cols_ptr, 0, 0,  11, 1, sw) != 1) [
+        err = 57;
+    ]
+    if (slc_insert_col!(wm, cols_ptr, 0, 1,  12, 1, sw) != 2) [
+        err = 57;
+    ]
+    if (slc_insert_col!(wm, cols_ptr, 0, 2,  13, 1, sw) != 3) [
+        err = 57;
+    ]
 
-    wbase = niri_ws_off(0);
+    wbase = slc_ws_off(0);
     tgt = wm@[(wbase + WS_LENS_TARGET_X)];
     if ((wm@[(wbase + WS_LENS_COL_CNT)] != 4) | (wm@[(wbase + WS_LENS_FOCUS_C)] != 3) | (!(tgt > 0))) [
         err = 58;
@@ -1027,52 +1190,66 @@ fn test_niri_layout!(arena) [
     // 2. Step TSC camera easing until settled -> verify exact snap and 0 on settled tick
     steps = 0;
     loop (s:32 = 0 .. 32) [
-        if (niri_step_camera!(wm, 0) != 0) [
+        if (slc_step_camera!(wm, 0) != 0) [
             steps = steps + 1;
         ]
     ]
     scroll_x = wm@[(wbase + WS_LENS_SCROLL_X)];
-    if ((steps < 2) | (scroll_x != tgt) | (niri_step_camera!(wm, 0) != 0)) [
+    if ((steps < 2) | (scroll_x != tgt) | (slc_step_camera!(wm, 0) != 0)) [
         err = 58;
     ]
 
     // Verify off-screen culling: col 0 must be culled when viewing col 3, col 3 visible
-    c0x = cols_ptr@[(niri_col_off(0, 0) + COL_LENS_X)];
-    c0w = cols_ptr@[(niri_col_off(0, 0) + COL_LENS_W)];
-    c3x = cols_ptr@[(niri_col_off(0, 3) + COL_LENS_X)];
-    c3w = cols_ptr@[(niri_col_off(0, 3) + COL_LENS_W)];
-    if ((niri_is_col_visible(c0x, c0w, scroll_x, sw) != 0) | (niri_is_col_visible(c3x, c3w, scroll_x, sw) == 0)) [
+    c0x = cols_ptr@[(slc_col_off(0, 0) + COL_LENS_X)];
+    c0w = cols_ptr@[(slc_col_off(0, 0) + COL_LENS_W)];
+    c3x = cols_ptr@[(slc_col_off(0, 3) + COL_LENS_X)];
+    c3w = cols_ptr@[(slc_col_off(0, 3) + COL_LENS_W)];
+    if ((slc_is_col_visible(c0x, c0w, scroll_x, sw) != 0) | (slc_is_col_visible(c3x, c3w, scroll_x, sw) == 0)) [
         err = 59;
     ]
 
     // 3. Consume right, check stacked rect math, expel, move, remove all cleanly
-    niri_focus_col!(wm, cols_ptr, 0, -1, sw); // focus col 2
-    if (niri_consume_right!(wm, cols_ptr, 0, sw) != 1) [ err = 60; ]
-    coff2 = niri_col_off(0, 2);
+    slc_focus_col!(wm, cols_ptr, 0, -1, sw);
+    if (slc_consume_right!(wm, cols_ptr, 0, sw) != 1) [
+        err = 60;
+    ]
+    coff2 = slc_col_off(0, 2);
     if ((wm@[(wbase + WS_LENS_COL_CNT)] != 3) | (cols_ptr@[(coff2 + COL_LENS_PANE_CNT)] != 2)) [
         err = 60;
     ]
-    niri_pane_rect!(cols_ptr, 0, 2, 0, wm@[(wbase + WS_LENS_SCROLL_X)], sh, xywh);
-    y0 = xywh@[1]; h0 = xywh@[3];
-    niri_pane_rect!(cols_ptr, 0, 2, 1, wm@[(wbase + WS_LENS_SCROLL_X)], sh, xywh);
-    y1 = xywh@[1]; h1 = xywh@[3];
+    slc_pane_rect!(cols_ptr, 0, 2, 0, wm@[(wbase + WS_LENS_SCROLL_X)], sh, xywh);
+    y0 = xywh@[1];
+    h0 = xywh@[3];
+    slc_pane_rect!(cols_ptr, 0, 2, 1, wm@[(wbase + WS_LENS_SCROLL_X)], sh, xywh);
+    y1 = xywh@[1];
+    h1 = xywh@[3];
     if ((y1 != (y0 + h0 + SAGR_GAP)) | ((y1 + h1) != (sh - SAGR_GAP))) [
         err = 60;
     ]
 
     // Expel back to 4 columns & remove all cleanly
-    if (niri_expel_focused!(wm, cols_ptr, 0, sw) != 1) [ err = 61; ]
-    if (niri_move_col!(wm, cols_ptr, 0, -1, sw) != 1) [ err = 61; ]
-    loop (rm:4 = 0 .. 4) [
-        niri_remove_pane!(wm, cols_ptr, 0, 0, 0, sw);
+    if (slc_expel_focused!(wm, cols_ptr, 0, sw) != 1) [
+        err = 61;
     ]
-    if (wm@[(wbase + WS_LENS_COL_CNT)] != 0) [ err = 61; ]
+    if (slc_move_col!(wm, cols_ptr, 0, -1, sw) != 1) [
+        err = 61;
+    ]
+    loop (rm:4 = 0 .. 4) [
+        slc_remove_pane!(wm, cols_ptr, 0, 0, 0, sw);
+    ]
+    if (wm@[(wbase + WS_LENS_COL_CNT)] != 0) [
+        err = 61;
+    ]
 
     exocall!(arena, EXOCALL_PMM_FREE, wm, 1, 0, 0);
     exocall!(arena, EXOCALL_PMM_FREE, cols_ptr, 2, 0, 0);
     exocall!(arena, EXOCALL_PMM_FREE, xywh, 1, 0, 0);
-    if (err != 0) [ ret err; ]
-    if (pmm@[PMM_LENS_FREE_PAGES] != free0) [ ret 62; ]
+    if (err != 0) [
+        ret err;
+    ]
+    if (pmm@[PMM_LENS_FREE_PAGES] != free0) [
+        ret 62;
+    ]
     ret 0;
 ]
 
@@ -1180,9 +1357,9 @@ fn main!(arena) [
     if (r_sagr != 0) [
         ret r_sagr;
     ]
-    r_niri = test_niri_layout!(arena);
-    if (r_niri != 0) [
-        ret r_niri;
+    r_slc = test_slc_layout!(arena);
+    if (r_slc != 0) [
+        ret r_slc;
     ]
 
     ret 0;

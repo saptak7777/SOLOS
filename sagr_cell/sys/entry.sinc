@@ -1,0 +1,135 @@
+// ==========================================
+// sagr_cell/sys/entry.sinc
+// Sovereign ../SAGR Jacquard Loom SPINE Cell Adapter (Strict Law 15)
+// ==========================================
+
+fn sagr_cell_clamp_hi(val, max_val) [
+    if (val < 0) [
+        ret 0;
+    ]
+    if (val > max_val) [
+        ret max_val;
+    ]
+    ret val;
+]
+
+fn sagr_cell_emit_rect!(tape_body, idx_ptr, x0, y0, x1, y1, bgra) [
+    // Clamp to verified ../SAGR whole-tile 1920x1024 Loom surface bounds
+    rgba = bgra & 4294967295;
+    if ((rgba >> 24) == 0) [
+        rgba = rgba | (255 << 24);
+    ]
+
+    qx0 = x0 << 8;
+    qy0 = y0 << 8;
+    qx1 = x1 << 8;
+    qy1 = y1 << 8;
+
+    // Closed 2-cord Loom rect (left down +, right up -) + op=0 group separator
+    fl_emit_cord_raw!(tape_body, idx_ptr, qx0, qy0, qx0, qy1, rgba);
+    fl_emit_cord_raw!(tape_body, idx_ptr, qx1, qy1, qx1, qy0, rgba);
+
+    sep_idx = idx_ptr@[0];
+    sep_off = sep_idx << 2;
+    tape_body@[sep_off]       = 0;
+    tape_body@[(sep_off + 1)] = 0;
+    tape_body@[(sep_off + 2)] = 0;
+    tape_body@[(sep_off + 3)] = 0;
+    idx_ptr@[0] = sep_idx + 1;
+    ret 0;
+]
+
+fn main!(sagr_req) [
+    if (sagr_req == 0) [
+        ret 1;
+    ]
+    op        = sagr_req@[SAGR_REQ_OP];
+    disp_ctrl = sagr_req@[SAGR_REQ_DISP_CTRL];
+    scratch   = sagr_req@[SAGR_REQ_SCRATCH];
+    loom_mask = sagr_req@[SAGR_REQ_TILE_MASK];
+    data_ptr  = sagr_req@[SAGR_REQ_DATA_PTR];
+    data_len  = sagr_req@[SAGR_REQ_DATA_LEN];
+
+    if ((disp_ctrl == 0) | (scratch == 0) | (loom_mask == 0) | (data_ptr == 0)) [
+        ret 2;
+    ]
+
+    back_fb = disp_ctrl@[DISP_LENS_BACK_FB];
+    width   = disp_ctrl@[DISP_LENS_WIDTH];
+    height  = disp_ctrl@[DISP_LENS_HEIGHT];
+    stride  = disp_ctrl@[DISP_LENS_STRIDE];
+    if ((back_fb == 0) | (width < 16) | (height < 16) | (stride < 64)) [
+        ret 0;
+    ]
+
+    // Clamp to whole 16x16 tiles <= 1920x1024 (sagr_core! SLSP_TILES_X=120 static loop cap)
+    surf_w = (width >> 4) << 4;
+    if (surf_w > 1920) [
+        surf_w = 1920;
+    ]
+    surf_h = (height >> 4) << 4;
+    if (surf_h > 1024) [
+        surf_h = 1024;
+    ]
+
+    // Scratch layout inside 4 PMM pages (16384 B):
+    //   +0..+31:      4-QWORD SLSP descriptor
+    //   +32..+63:     cord index counter scratch
+    //   +64..+6271:   .stape buffer (64 B hdr + 64 rects * 96 B = 6208 B)
+    //   +6272..+16383: 10112 B Loom arena (> 6424 B required by sagr_core!)
+    slsp_desc  = scratch;
+    slsp_desc@[SLSP_WORD_DIMS]       = (surf_h << 32) | surf_w;
+    slsp_desc@[SLSP_WORD_STRIDE_FMT] = (SLSP_FORMAT_RGBA8 << 32) | (stride & 4294967295);
+    slsp_desc@[SLSP_WORD_FB_PTR]     = back_fb;
+    slsp_desc@[SLSP_WORD_MASK_PTR]   = loom_mask;
+
+    arena = arena_init!(scratch + 6272, 10112);
+
+    if (op == SAGR_CELL_OP_STAPE) [
+        if (data_len < 64) [
+            ret 4;
+        ]
+        ret sagr_core!(data_ptr, data_len, slsp_desc, arena);
+    ]
+
+    if (op == SAGR_CELL_OP_RECTS) [
+        if (data_len < 1) [
+            ret 0;
+        ]
+        n_rects = data_len;
+        if (n_rects > SAGR_RECT_BATCH_MAX) [
+            n_rects = SAGR_RECT_BATCH_MAX;
+        ]
+
+        idx_ptr   = scratch + 32;
+        tape_buf  = scratch + 64;
+        tape_body = tape_buf + 64;
+        idx_ptr@[0] = 0;
+
+        loop (r:64 = 0 .. n_rects) [
+            ro   = r << 1;
+            qw0  = data_ptr@[ro];
+            col  = data_ptr@[(ro + 1)];
+            rx0  = sagr_cell_clamp_hi(sagr_sext16(sagr_cmd_op(qw0)), surf_w);
+            ry0  = sagr_cell_clamp_hi(sagr_sext16(sagr_cmd_flags(qw0)), surf_h);
+            rx1  = sagr_cell_clamp_hi(sagr_sext16(sagr_cmd_x(qw0)), surf_w);
+            ry1  = sagr_cell_clamp_hi(sagr_sext16(sagr_cmd_y(qw0)), surf_h);
+            if ((rx0 < rx1) & (ry0 < ry1)) [
+                sagr_cell_emit_rect!(tape_body, idx_ptr, rx0, ry0, rx1, ry1, col);
+            ]
+        ]
+
+        cord_cnt = idx_ptr@[0];
+        if (cord_cnt == 0) [
+            ret 0;
+        ]
+        tape_buf@[0] = (BAKE_STAPE_MAGIC << 32) | cord_cnt;
+        loop (h:7 = 1 .. 8) [
+            tape_buf@[h] = 0;
+        ]
+        tape_bytes = 64 + (cord_cnt << 5);
+        ret sagr_core!(tape_buf, tape_bytes, slsp_desc, arena);
+    ]
+
+    ret 3;
+]

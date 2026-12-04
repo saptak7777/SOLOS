@@ -1,0 +1,348 @@
+// ==========================================
+// slc/sys/wm.sinc
+// SLC Pane Lifecycle, Keymap Dispatch & WM Cleanup (Strict Law 15)
+// ==========================================
+
+fn sagr_alloc_pane_slot(panes_ptr) [
+    loop (i:64 = 0 .. SAGR_MAX_PANES) [
+        pbase = i << 3;
+        if (panes_ptr@[(pbase + PANE_LENS_USED)] == 0) [
+            ret i;
+        ]
+    ]
+    ret -1;
+]
+
+fn sagr_free_pane_record!(arena, wm, panes_ptr, pane_id) [
+    if ((pane_id < 0) | (!(pane_id < SAGR_MAX_PANES))) [
+        ret 0;
+    ]
+    pbase = pane_id << 3;
+    if (panes_ptr@[(pbase + PANE_LENS_USED)] == 0) [
+        ret 0;
+    ]
+    slot   = panes_ptr@[(pbase + PANE_LENS_SLOT)];
+    pstate = panes_ptr@[(pbase + PANE_LENS_STATE)];
+    if ((slot != 0) & (pstate != 0)) [
+        pkt = wm + (WM_PANE_PKT << 3);
+        pkt@[PANE_PKT_OP]    = PANE_OP_FREE;
+        pkt@[PANE_PKT_ARENA] = arena;
+        pkt@[PANE_PKT_STATE] = pstate;
+        pkt@[PANE_PKT_ARG0]  = 0;
+        pkt@[PANE_PKT_ARG1]  = 0;
+        pkt@[PANE_PKT_TITLE] = 0;
+        exocall!(arena, EXOCALL_SLOT_CALL, slot, pkt, 0, 0);
+    ]
+    if (slot != 0) [
+        exocall!(arena, EXOCALL_SLOT_UNLOAD, slot, 0, 0, 0);
+    ]
+    loop (q:8 = 0 .. WM_PANE_STRIDE) [
+        panes_ptr@[(pbase + q)] = 0;
+    ]
+    ret 0;
+]
+
+fn sagr_load_pane_cell!(arena, wm, kind, out_info) [
+    out_info@[0] = 0;
+    out_info@[1] = 0;
+    out_info@[2] = sagr_default_title(kind);
+    if (kind == SAGR_KIND_PREVIEW) [
+        ret 0;
+    ]
+    n0 = FILE_LIT_SHELL_SAFE_0;
+    n1 = FILE_LIT_SHELL_SAFE_1;
+    if (kind == SAGR_KIND_SYSMON) [
+        n0 = FILE_SYSMON_SAFE_0;
+        n1 = FILE_SYSMON_SAFE_1;
+    ]
+
+    ext_buf = arena@[ARENA_LENS_META_BUF] + 512;
+    if (case_find_artifact!(arena, n0, n1, ext_buf) != 0) [
+        ret 0;
+    ]
+    if (case_entry_type(ext_buf@[CASE_EXT_META]) != CASE_TYPE_SAFE) [
+        ret 0;
+    ]
+    table = arena@[ARENA_LENS_LIT_TABLE];
+    slot  = slot_find_free_pane(table);
+    if (slot < 4) [
+        ret 0;
+    ]
+    lba  = ext_buf@[CASE_EXT_PG] << 3;
+    secs = ext_buf@[CASE_EXT_PAGES] << 3;
+    hval = ext_buf@[CASE_EXT_HASH];
+    if (exocall!(arena, EXOCALL_SLOT_LOAD, slot, lba, secs, hval) != LIT_EXIT_OK) [
+        ret 0;
+    ]
+
+    pkt = wm + (WM_PANE_PKT << 3);
+    pkt@[PANE_PKT_OP]    = PANE_OP_INIT;
+    pkt@[PANE_PKT_ARENA] = arena;
+    pkt@[PANE_PKT_STATE] = 0;
+    pkt@[PANE_PKT_ARG0]  = 0;
+    pkt@[PANE_PKT_ARG1]  = 0;
+    pkt@[PANE_PKT_TITLE] = 0;
+    pstate = exocall!(arena, EXOCALL_SLOT_CALL, slot, pkt, 0, 0);
+    if (pstate == 0) [
+        exocall!(arena, EXOCALL_SLOT_UNLOAD, slot, 0, 0, 0);
+        ret 0;
+    ]
+    out_info@[0] = slot;
+    out_info@[1] = pstate;
+    if (pkt@[PANE_PKT_TITLE] != 0) [
+        out_info@[2] = pkt@[PANE_PKT_TITLE];
+    ]
+    ret 1;
+]
+
+fn sagr_spawn_pane!(arena, wm, kind) [
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    cols_ptr  = wm@[WM_COLS_PTR];
+    panes_ptr = wm@[WM_PANES_PTR];
+    ws        = wm@[WM_CUR_WS];
+    width     = disp_ctrl@[DISP_LENS_WIDTH];
+
+    pane_id = sagr_alloc_pane_slot(panes_ptr);
+    if (pane_id < 0) [
+        ret -1;
+    ]
+
+    info = wm + (WM_CMD_TMP << 3);
+    sagr_load_pane_cell!(arena, wm, kind, info);
+
+    wbase = slc_ws_off(ws);
+    after_c = wm@[(wbase + WS_LENS_FOCUS_C)];
+    if (wm@[(wbase + WS_LENS_COL_CNT)] == 0) [
+        after_c = -1;
+    ]
+
+    pbase = pane_id << 3;
+    panes_ptr@[(pbase + PANE_LENS_USED)]  = 1;
+    panes_ptr@[(pbase + PANE_LENS_KIND)]  = kind;
+    panes_ptr@[(pbase + PANE_LENS_SLOT)]  = info@[0];
+    panes_ptr@[(pbase + PANE_LENS_STATE)] = info@[1];
+    panes_ptr@[(pbase + PANE_LENS_TITLE)] = info@[2];
+
+    if (slc_insert_col!(wm, cols_ptr, ws, after_c, pane_id, 1, width) < 0) [
+        sagr_free_pane_record!(arena, wm, panes_ptr, pane_id);
+        ret -1;
+    ]
+    wm@[WM_DIRTY] = 1;
+    ret pane_id;
+]
+
+fn sagr_close_focused!(arena, wm) [
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    cols_ptr  = wm@[WM_COLS_PTR];
+    panes_ptr = wm@[WM_PANES_PTR];
+    ws        = wm@[WM_CUR_WS];
+    width     = disp_ctrl@[DISP_LENS_WIDTH];
+
+    wbase = slc_ws_off(ws);
+    cnt   = wm@[(wbase + WS_LENS_COL_CNT)];
+    if (cnt < 1) [
+        ret 0;
+    ]
+    fc      = wm@[(wbase + WS_LENS_FOCUS_C)];
+    coff    = slc_col_off(ws, fc);
+    fp      = cols_ptr@[(coff + COL_LENS_FOCUS_P)];
+    pane_id = cols_ptr@[(coff + COL_LENS_PANE_BASE + fp)];
+
+    slc_remove_pane!(wm, cols_ptr, ws, fc, fp, width);
+    sagr_free_pane_record!(arena, wm, panes_ptr, pane_id);
+    wm@[WM_DIRTY] = 1;
+    ret 0;
+]
+
+fn sagr_focused_pane_id(wm, cols_ptr) [
+    ws    = wm@[WM_CUR_WS];
+    wbase = slc_ws_off(ws);
+    cnt   = wm@[(wbase + WS_LENS_COL_CNT)];
+    if (cnt < 1) [
+        ret -1;
+    ]
+    fc   = wm@[(wbase + WS_LENS_FOCUS_C)];
+    coff = slc_col_off(ws, fc);
+    fp   = cols_ptr@[(coff + COL_LENS_FOCUS_P)];
+    ret cols_ptr@[(coff + COL_LENS_PANE_BASE + fp)];
+]
+
+fn sagr_dispatch_pane_event!(arena, wm, panes_ptr, pane_id, evt) [
+    if ((pane_id < 0) | (!(pane_id < SAGR_MAX_PANES))) [
+        ret 0;
+    ]
+    pbase  = pane_id << 3;
+    slot   = panes_ptr@[(pbase + PANE_LENS_SLOT)];
+    pstate = panes_ptr@[(pbase + PANE_LENS_STATE)];
+    if ((slot == 0) | (pstate == 0)) [
+        ret 0;
+    ]
+
+    pkt = wm + (WM_PANE_PKT << 3);
+    pkt@[PANE_PKT_OP]    = PANE_OP_EVENT;
+    pkt@[PANE_PKT_ARENA] = arena;
+    pkt@[PANE_PKT_STATE] = pstate;
+    pkt@[PANE_PKT_ARG0]  = evt;
+    pkt@[PANE_PKT_ARG1]  = 0;
+    pkt@[PANE_PKT_TITLE] = 0;
+    ret exocall!(arena, EXOCALL_SLOT_CALL, slot, pkt, 0, 0);
+]
+
+fn sagr_handle_key!(arena, wm, evt) [
+    ev_type   = input_evt_type(evt);
+    mods      = input_evt_mods(evt);
+    key       = input_evt_key(evt);
+    disp_ctrl = arena@[ARENA_LENS_DISPLAY];
+    cols_ptr  = wm@[WM_COLS_PTR];
+    panes_ptr = wm@[WM_PANES_PTR];
+    ws        = wm@[WM_CUR_WS];
+    width     = disp_ctrl@[DISP_LENS_WIDTH];
+
+    is_alt = (mods & MOD_ANY_ALT) != 0;
+    if ((ev_type == EVT_KEY_DOWN) & (is_alt != 0)) [
+        is_shift = (mods & MOD_ANY_SHIFT) != 0;
+        if ((is_shift != 0) & (key == KEY_TRG_UPPER_Q)) [
+            wm@[WM_RUNNING] = 0;
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_Q)) [
+            sagr_close_focused!(arena, wm);
+            ret 0;
+        ]
+        if (key == TRG_RET) [
+            sagr_spawn_pane!(arena, wm, SAGR_KIND_SHELL);
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_S)) [
+            sagr_spawn_pane!(arena, wm, SAGR_KIND_SYSMON);
+            ret 0;
+        ]
+        if ((is_shift != 0) & ((key == KEY_TRG_UPPER_H) | (key == TRG_ARROW_LEFT))) [
+            if (slc_move_col!(wm, cols_ptr, ws, -1, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift != 0) & ((key == KEY_TRG_UPPER_L) | (key == TRG_ARROW_RIGHT))) [
+            if (slc_move_col!(wm, cols_ptr, ws, 1, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & ((key == KEY_TRG_LOWER_H) | (key == TRG_ARROW_LEFT))) [
+            if (slc_focus_col!(wm, cols_ptr, ws, -1, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & ((key == KEY_TRG_LOWER_L) | (key == TRG_ARROW_RIGHT))) [
+            if (slc_focus_col!(wm, cols_ptr, ws, 1, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & ((key == KEY_TRG_LOWER_J) | (key == TRG_ARROW_DOWN))) [
+            if (slc_focus_pane!(wm, cols_ptr, ws, 1) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & ((key == KEY_TRG_LOWER_K) | (key == TRG_ARROW_UP))) [
+            if (slc_focus_pane!(wm, cols_ptr, ws, -1) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_I)) [
+            if (slc_consume_right!(wm, cols_ptr, ws, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_O)) [
+            if (slc_expel_focused!(wm, cols_ptr, ws, width) != 0) [
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_R)) [
+            wbase = slc_ws_off(ws);
+            if (wm@[(wbase + WS_LENS_COL_CNT)] > 0) [
+                fc   = wm@[(wbase + WS_LENS_FOCUS_C)];
+                coff = slc_col_off(ws, fc);
+                cols_ptr@[(coff + COL_LENS_WIDTH_MOD)] = (cols_ptr@[(coff + COL_LENS_WIDTH_MOD)] + 1) & 3;
+                slc_recompute_ws!(wm, cols_ptr, ws, width);
+                slc_ensure_focus_visible!(wm, cols_ptr, ws, width);
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((is_shift == 0) & (key == KEY_TRG_LOWER_T)) [
+            wbase = slc_ws_off(ws);
+            if (wm@[(wbase + WS_LENS_COL_CNT)] > 0) [
+                fc   = wm@[(wbase + WS_LENS_FOCUS_C)];
+                coff = slc_col_off(ws, fc);
+                cols_ptr@[(coff + COL_LENS_TAB_MODE)] = cols_ptr@[(coff + COL_LENS_TAB_MODE)] ^ 1;
+                wm@[WM_DIRTY] = 1;
+            ]
+            ret 0;
+        ]
+        if ((!(key < KEY_TRG_1)) & (!(key > KEY_TRG_4))) [
+            nws = key - KEY_TRG_1;
+            if (nws != ws) [
+                wm@[WM_CUR_WS] = nws;
+                wm@[WM_DIRTY]  = 1;
+            ]
+            ret 0;
+        ]
+    ]
+
+    if ((ev_type == EVT_KEY_DOWN) & (is_alt == 0)) [
+        pane_id = sagr_focused_pane_id(wm, cols_ptr);
+        if (!(pane_id < 0)) [
+            r = sagr_dispatch_pane_event!(arena, wm, panes_ptr, pane_id, evt);
+            if (r == 1) [
+                sagr_close_focused!(arena, wm);
+                ret 0;
+            ]
+            wm@[WM_DIRTY] = 1;
+        ]
+    ]
+    ret 0;
+]
+
+fn sagr_cleanup_wm!(arena, wm) [
+    if (wm == 0) [
+        ret 0;
+    ]
+    panes_ptr = wm@[WM_PANES_PTR];
+    if (panes_ptr != 0) [
+        loop (i:64 = 0 .. SAGR_MAX_PANES) [
+            sagr_free_pane_record!(arena, wm, panes_ptr, i);
+        ]
+        exocall!(arena, EXOCALL_PMM_FREE, panes_ptr, 1, 0, 0);
+    ]
+    cols_ptr  = wm@[WM_COLS_PTR];
+    tile_mask = wm@[WM_TILE_MASK];
+    if (cols_ptr != 0) [
+        exocall!(arena, EXOCALL_PMM_FREE, cols_ptr, 2, 0, 0);
+    ]
+    if (tile_mask != 0) [
+        exocall!(arena, EXOCALL_PMM_FREE, tile_mask, 1, 0, 0);
+    ]
+    ctx = wm + (WM_SURF_CTX << 3);
+    if (ctx@[SLC_CTX_LOOM_MASK] != 0) [
+        exocall!(arena, EXOCALL_PMM_FREE, ctx@[SLC_CTX_LOOM_MASK], 1, 0, 0);
+    ]
+    if (ctx@[SLC_CTX_RECT_BATCH] != 0) [
+        exocall!(arena, EXOCALL_PMM_FREE, ctx@[SLC_CTX_RECT_BATCH], 1, 0, 0);
+    ]
+    if (ctx@[SLC_CTX_SAGR_SCRATCH] != 0) [
+        exocall!(arena, EXOCALL_PMM_FREE, ctx@[SLC_CTX_SAGR_SCRATCH], SAGR_SCRATCH_PAGES, 0, 0);
+    ]
+    if (ctx@[SLC_CTX_SAGR_SLOT] != 0) [
+        exocall!(arena, EXOCALL_SLOT_UNLOAD, ctx@[SLC_CTX_SAGR_SLOT], 0, 0, 0);
+    ]
+    exocall!(arena, EXOCALL_PMM_FREE, wm, 1, 0, 0);
+    ret 0;
+]

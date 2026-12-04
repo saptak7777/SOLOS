@@ -24,15 +24,15 @@ fn main!(arena) [
     secs_self = ext_buf@[CASE_EXT_PAGES] << 3;
     hash_self = ext_buf@[CASE_EXT_HASH];
 
-    if (case_find_artifact!(arena, FILE_SAGR_SAFE_0, FILE_SAGR_SAFE_1, ext_buf) != 0) [
+    if (case_find_artifact!(arena, FILE_SLC_SAFE_0, FILE_SLC_SAFE_1, ext_buf) != 0) [
         ret 11;
     ]
     if (case_entry_type(ext_buf@[CASE_EXT_META]) != CASE_TYPE_SAFE) [
         ret 11;
     ]
-    lba_sagr  = ext_buf@[CASE_EXT_PG] << 3;
-    secs_sagr = ext_buf@[CASE_EXT_PAGES] << 3;
-    hash_sagr = ext_buf@[CASE_EXT_HASH];
+    lba_slc  = ext_buf@[CASE_EXT_PG] << 3;
+    secs_slc = ext_buf@[CASE_EXT_PAGES] << 3;
+    hash_slc = ext_buf@[CASE_EXT_HASH];
 
     base_1 = 1 << 2;
     svc_table@[(base_1 + SVC_LENS_DEPS)]   = 0;
@@ -42,9 +42,9 @@ fn main!(arena) [
 
     base_2 = 2 << 2;
     svc_table@[(base_2 + SVC_LENS_DEPS)]   = 1 << 1;
-    svc_table@[(base_2 + SVC_LENS_EXTENT)] = (lba_sagr << 32) | secs_sagr;
+    svc_table@[(base_2 + SVC_LENS_EXTENT)] = (lba_slc << 32) | secs_slc;
     svc_table@[(base_2 + SVC_LENS_META)]   = SVC_POLICY_CRITICAL;
-    svc_table@[(base_2 + SVC_LENS_TOKEN)]  = hash_sagr;
+    svc_table@[(base_2 + SVC_LENS_TOKEN)]  = hash_slc;
 
     wanted_mask = (1 << 1) | (1 << 2);
     ready_mask = 0;

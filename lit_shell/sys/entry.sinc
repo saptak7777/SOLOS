@@ -241,7 +241,9 @@ fn shell_handle_input_evt!(arena, scratch, evt) [
 
 fn shell_trim_stream!(st) [
     pos = st@[PANE_ST_STREAM_POS];
-    if (!(pos > 1536)) [ ret 0; ]
+    if (!(pos > 1536)) [
+        ret 0;
+    ]
     ptr = st@[PANE_ST_STREAM_PTR];
     cut = pos - 768;
     found = 0;
@@ -284,22 +286,32 @@ fn shell_walk_lines!(arena, st, cx, cy, max_cols, do_emit) [
     max_rows  = st@[PANE_ST_MAX_ROWS];
     rect      = st@[PANE_ST_CLIP_RECT];
     total     = pos + line_len;
-    if (total > 4096) [ total = 4096; ]
+    if (total > 4096) [
+        total = 4096;
+    ]
 
     cur_row = 0;
     cur_col = 0;
     loop (idx:4096 = 0 .. total) [
         ch = 0;
-        if (idx < pos) [ ch = text_buf@[idx * 1] & 255; ]
-        if (!(idx < pos)) [ ch = line_buf@[(idx - pos) * 1] & 255; ]
+        if (idx < pos) [
+            ch = text_buf@[idx * 1] & 255;
+        ]
+        if (!(idx < pos)) [
+            ch = line_buf@[(idx - pos) * 1] & 255;
+        ]
         if (ch == TRG_RET) [
-            if (do_emit != 0) [ shell_emit_vis_row!(disp_ctrl, st, cx, cy, cur_row, cur_col); ]
+            if (do_emit != 0) [
+                shell_emit_vis_row!(disp_ctrl, st, cx, cy, cur_row, cur_col);
+            ]
             cur_row = cur_row + 1;
             cur_col = 0;
         ]
         if (ch != TRG_RET) [
             if (!(cur_col < max_cols)) [
-                if (do_emit != 0) [ shell_emit_vis_row!(disp_ctrl, st, cx, cy, cur_row, cur_col); ]
+                if (do_emit != 0) [
+                    shell_emit_vis_row!(disp_ctrl, st, cx, cy, cur_row, cur_col);
+                ]
                 cur_row = cur_row + 1;
                 cur_col = 0;
             ]
@@ -328,8 +340,12 @@ fn shell_walk_lines!(arena, st, cx, cy, max_cols, do_emit) [
 
 fn shell_pane_init!(arena, pkt) [
     st = exocall!(arena, EXOCALL_PMM_ALLOC, PANE_ST_PAGES, 0, 0, 0);
-    if (st == 0) [ ret 0; ]
-    loop (z:64 = 0 .. 64) [ st@[z] = 0; ]
+    if (st == 0) [
+        ret 0;
+    ]
+    loop (z:64 = 0 .. 64) [
+        st@[z] = 0;
+    ]
     st@[PANE_ST_STREAM_POS]   = 0;
     st@[PANE_ST_STREAM_CAP]   = PANE_ST_TEXT_CAP;
     st@[PANE_ST_STREAM_PTR]   = st + PANE_ST_TEXT_OFF;
@@ -361,11 +377,19 @@ fn shell_pane_render!(arena, st, pkt) [
 
     sagr_ring_push!(disp_ctrl, sagr_pack_hdr(SAGR_CMD_RECT, SAGR_FLAG_CLIP, cx, cy), sagr_pack_ext(cw, ch, PANE_ST_COL_BG), 0, rect);
     max_cols = (cw - 12) >> 3;
-    if (max_cols < 4)   [ max_cols = 4; ]
-    if (max_cols > 110) [ max_cols = 110; ]
+    if (max_cols < 4) [
+        max_cols = 4;
+    ]
+    if (max_cols > 110) [
+        max_cols = 110;
+    ]
     max_rows = (ch - 8) >> 4;
-    if (max_rows < 1)  [ max_rows = 1; ]
-    if (max_rows > 40) [ max_rows = 40; ]
+    if (max_rows < 1) [
+        max_rows = 1;
+    ]
+    if (max_rows > 40) [
+        max_rows = 40;
+    ]
 
     st@[PANE_ST_CLIP_RECT] = rect;
     st@[PANE_ST_MAX_ROWS]  = max_rows;
@@ -374,35 +398,49 @@ fn shell_pane_render!(arena, st, pkt) [
 
     total_rows = shell_walk_lines!(arena, st, cx, cy, max_cols, 0);
     skip = total_rows - max_rows;
-    if (skip < 0) [ skip = 0; ]
+    if (skip < 0) [
+        skip = 0;
+    ]
     st@[PANE_ST_SKIP_ROWS] = skip;
     shell_walk_lines!(arena, st, cx, cy, max_cols, 1);
     ret 0;
 ]
 
 fn main!(pkt) [
-    if (pkt == 0) [ ret 0; ]
+    if (pkt == 0) [
+        ret 0;
+    ]
     op    = pkt@[PANE_PKT_OP];
     arena = pkt@[PANE_PKT_ARENA];
     st    = pkt@[PANE_PKT_STATE];
-    if (arena == 0) [ ret 0; ]
+    if (arena == 0) [
+        ret 0;
+    ]
 
     if (op == PANE_OP_INIT) [
         ret shell_pane_init!(arena, pkt);
     ]
     if (op == PANE_OP_EVENT) [
-        if (st == 0) [ ret 0; ]
+        if (st == 0) [
+            ret 0;
+        ]
         shell_handle_input_evt!(arena, st, pkt@[PANE_PKT_ARG0]);
         shell_trim_stream!(st);
-        if (st@[SCRATCH_LENS_RUNNING] == 0) [ ret 1; ]
+        if (st@[SCRATCH_LENS_RUNNING] == 0) [
+            ret 1;
+        ]
         ret 0;
     ]
     if (op == PANE_OP_RENDER) [
-        if (st != 0) [ shell_pane_render!(arena, st, pkt); ]
+        if (st != 0) [
+            shell_pane_render!(arena, st, pkt);
+        ]
         ret 0;
     ]
     if (op == PANE_OP_FREE) [
-        if (st != 0) [ exocall!(arena, EXOCALL_PMM_FREE, st, PANE_ST_PAGES, 0, 0); ]
+        if (st != 0) [
+            exocall!(arena, EXOCALL_PMM_FREE, st, PANE_ST_PAGES, 0, 0);
+        ]
         ret 0;
     ]
     ret 0;

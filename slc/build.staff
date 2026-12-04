@@ -1,9 +1,9 @@
 // ==========================================
-// sagr/build.staff
-// Sovereign SAGR Linear-Streaming Niri Compositor Cell Manifest
+// slc/build.staff
+// Sovereign SLC (Simple Linear Compositor) WM Cell Manifest
 // ==========================================
 
-artifact sagr [
+artifact slc [
     target = x86_64_none;
     type   = bin;
 ]

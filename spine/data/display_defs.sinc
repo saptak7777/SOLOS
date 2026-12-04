@@ -45,12 +45,31 @@ const SAGR_CMD_BLIT_SURFACE   = 2; // qw1=[w:16|h:16|stride:32], qw2=src_buf_add
 const SAGR_CMD_GLYPH_RUN      = 3; // qw1=[count:16|scale:16|color_fg:32], qw2=str_addr, qw3=clip_rect
 const SAGR_CMD_DAMAGE_RECT    = 4; // qw0=[op:16|surface_id:16|x:16|y:16], qw1=[w:16|h:16|0:32]
 const SAGR_CMD_COMMIT         = 5; // qw0=[op:16|surface_id:16|flags:32], qw2=frame_seq
+const SAGR_CMD_STAPE          = 6; // qw1=stape_bytes, qw2=stape_ptr
 
 const SAGR_FLAG_OPAQUE_BG     = 1;
 const SAGR_FLAG_CLIP          = 2;
 
+// Swappable ../SAGR Loom Cell SPINE ABI (sagr_cell/ -> sagr.safe in Slot 3)
+const SAGR_CELL_OP_STAPE      = 1;
+const SAGR_CELL_OP_RECTS      = 2;
+const SAGR_RECT_BATCH_MAX     = 64;  // 64 rects x 96 B = 6144 B tape + 6400 B Loom <= 16 KB (4 pages)
+const SAGR_SLSP_TILES_X       = 120; // ../SAGR/sagr/data/surface.sinc SLSP_TILES_X fixed stride
+const SAGR_SLSP_DIRTY_WORDS   = 128; // ../SAGR/sagr/data/surface.sinc SLSP_DIRTY_WORDS
+const SAGR_SCRATCH_PAGES      = 4;   // 16384 B caller scratch for sagr.safe
+
+const SAGR_REQ_OP             = 0;
+const SAGR_REQ_DISP_CTRL      = 1;
+const SAGR_REQ_SCRATCH        = 2;
+const SAGR_REQ_TILE_MASK      = 3;
+const SAGR_REQ_DATA_PTR       = 4;
+const SAGR_REQ_DATA_LEN       = 5;
+const SAGR_REQ_AUX0           = 6;
+const SAGR_REQ_AUX1           = 7;
+const SAGR_REQ_WORDS          = 8;
+
 // Cooperative LIT Pane ABI (EXOCALL_SLOT_CALL(pane_slot, pkt))
-// All apps and sagr.safe share this packet contract (Law 12).
+// All apps, slc.safe, and sagr.safe share this packet contract (Law 12).
 const PANE_OP_INIT            = 0; // returns state_ptr (>0) or 0 on error
 const PANE_OP_EVENT           = 1; // arg0 = 64-bit InputEvent
 const PANE_OP_RENDER          = 2; // arg0 = [x:16 | y:16 | w:16 | h:16], arg1 = focused

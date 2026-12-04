@@ -17,9 +17,13 @@ fn sysmon_emit_line!(disp_ctrl, st, col_fg, buf, len) [
 
 fn sysmon_count_case!(arena) [
     nvme = arena@[ARENA_LENS_NVME];
-    if (nvme == 0) [ ret 0; ]
+    if (nvme == 0) [
+        ret 0;
+    ]
     tbl = exocall!(arena, EXOCALL_PMM_ALLOC, CASE_TABLE_PAGES, 0, 0, 0);
-    if (tbl == 0) [ ret 0; ]
+    if (tbl == 0) [
+        ret 0;
+    ]
     cnt = 0;
     if (case_rw_pages!(arena, 0, CASE_TABLE_START_PG, CASE_TABLE_PAGES, tbl) == 0) [
         loop (e:128 = 0 .. CASE_MAX_ENTRIES) [
@@ -35,8 +39,12 @@ fn sysmon_count_case!(arena) [
 
 fn sysmon_init!(arena, pkt) [
     st = exocall!(arena, EXOCALL_PMM_ALLOC, 1, 0, 0, 0);
-    if (st == 0) [ ret 0; ]
-    loop (z:512 = 0 .. 512) [ st@[z] = 0; ]
+    if (st == 0) [
+        ret 0;
+    ]
+    loop (z:512 = 0 .. 512) [
+        st@[z] = 0;
+    ]
     st@[SYSMON_ST_CASE_CNT] = sysmon_count_case!(arena);
     pkt@[PANE_PKT_TITLE] = STR_SYSMON_TITLE;
     ret st;
@@ -56,7 +64,9 @@ fn sysmon_render!(arena, st, pkt) [
     st@[SYSMON_ST_CLIP_RECT] = rect;
     st@[SYSMON_ST_CLIP_CY]   = cy;
     max_rows = (ch - 12) >> 4;
-    if (max_rows < 1) [ ret 0; ]
+    if (max_rows < 1) [
+        ret 0;
+    ]
 
     // Row 0: Header
     r0 = st + SYSMON_ST_ROWS_OFF;
@@ -66,7 +76,8 @@ fn sysmon_render!(arena, st, pkt) [
 
     // Row 1: PMM free / max
     pmm = arena@[ARENA_LENS_PMM];
-    free_pg = 0; max_pg = 0;
+    free_pg = 0;
+    max_pg = 0;
     if (pmm != 0) [
         free_pg = pmm@[PMM_LENS_FREE_PAGES];
         max_pg  = pmm@[PMM_LENS_MAX_PAGE];
@@ -81,10 +92,16 @@ fn sysmon_render!(arena, st, pkt) [
     // Row 2: Free MB + CASE entries
     r2 = st + SYSMON_ST_ROWS_OFF + 256;
     l2 = sagr_buf_push_dec!(r2, 0, 112, free_pg >> 8);
-    if (l2 < 112) [ r2@[l2 * 1] = 240; l2 = l2 + 1; ]
+    if (l2 < 112) [
+        r2@[l2 * 1] = 240;
+        l2 = l2 + 1;
+    ]
     l2 = sagr_buf_push_qw!(r2, l2, 112, STR_MB_FREE_0, 8);
     l2 = sagr_buf_push_qw!(r2, l2, 112, STR_CASE_CNT_0, 8);
-    if (l2 < 112) [ r2@[l2 * 1] = 240; l2 = l2 + 1; ]
+    if (l2 < 112) [
+        r2@[l2 * 1] = 240;
+        l2 = l2 + 1;
+    ]
     l2 = sagr_buf_push_dec!(r2, l2, 112, st@[SYSMON_ST_CASE_CNT]);
     sysmon_emit_line!(disp_ctrl, st, SYSMON_COL_GOLD, r2, l2);
 
@@ -92,7 +109,10 @@ fn sysmon_render!(arena, st, pkt) [
     r3 = st + SYSMON_ST_ROWS_OFF + 384;
     l3 = sagr_buf_push_qw!(r3, 0, 112, STR_DISP_0, 8);
     l3 = sagr_buf_push_dec!(r3, l3, 112, disp_ctrl@[DISP_LENS_WIDTH]);
-    if (l3 < 112) [ r3@[l3 * 1] = 49; l3 = l3 + 1; ] // 'x'
+    if (l3 < 112) [
+        r3@[l3 * 1] = 49;
+        l3 = l3 + 1;
+    ]
     l3 = sagr_buf_push_dec!(r3, l3, 112, disp_ctrl@[DISP_LENS_HEIGHT]);
     l3 = sagr_buf_push_qw!(r3, l3, 112, STR_SEQ_0, 5);
     l3 = sagr_buf_push_dec!(r3, l3, 112, disp_ctrl@[DISP_LENS_FRAME_SEQ]);
@@ -101,16 +121,23 @@ fn sysmon_render!(arena, st, pkt) [
     // Row 4: xHCI USB HID & active LIT slots count
     xhci = arena@[ARENA_LENS_XHCI];
     hid_cnt = 0;
-    if (xhci != 0) [ hid_cnt = xhci@[XHCI_ST_HID_COUNT]; ]
+    if (xhci != 0) [
+        hid_cnt = xhci@[XHCI_ST_HID_COUNT];
+    ]
     table = arena@[ARENA_LENS_LIT_TABLE];
     act_slots = 0;
     loop (s:64 = 0 .. 64) [
-        if (slot_is_occupied(table, s) != 0) [ act_slots = act_slots + 1; ]
+        if (slot_is_occupied(table, s) != 0) [
+            act_slots = act_slots + 1;
+        ]
     ]
     r4 = st + SYSMON_ST_ROWS_OFF + 512;
     l4 = sagr_buf_push_qw!(r4, 0, 112, STR_HID_0, 8);
     l4 = sagr_buf_push_dec!(r4, l4, 112, hid_cnt);
-    if (l4 < 112) [ r4@[l4 * 1] = 240; l4 = l4 + 1; ]
+    if (l4 < 112) [
+        r4@[l4 * 1] = 240;
+        l4 = l4 + 1;
+    ]
     l4 = sagr_buf_push_qw!(r4, l4, 112, STR_LIT_ACT_0, 8);
     l4 = sagr_buf_push_dec!(r4, l4, 112, act_slots);
     sysmon_emit_line!(disp_ctrl, st, SYSMON_COL_WHITE, r4, l4);
@@ -131,17 +158,29 @@ fn sysmon_render!(arena, st, pkt) [
 ]
 
 fn main!(pkt) [
-    if (pkt == 0) [ ret 0; ]
+    if (pkt == 0) [
+        ret 0;
+    ]
     op    = pkt@[PANE_PKT_OP];
     arena = pkt@[PANE_PKT_ARENA];
     st    = pkt@[PANE_PKT_STATE];
-    if (arena == 0) [ ret 0; ]
+    if (arena == 0) [
+        ret 0;
+    ]
 
-    if (op == PANE_OP_INIT)   [ ret sysmon_init!(arena, pkt); ]
-    if (op == PANE_OP_EVENT)  [ ret 0; ]
-    if (op == PANE_OP_RENDER) [ ret sysmon_render!(arena, st, pkt); ]
-    if (op == PANE_OP_FREE)   [
-        if (st != 0) [ exocall!(arena, EXOCALL_PMM_FREE, st, 1, 0, 0); ]
+    if (op == PANE_OP_INIT) [
+        ret sysmon_init!(arena, pkt);
+    ]
+    if (op == PANE_OP_EVENT) [
+        ret 0;
+    ]
+    if (op == PANE_OP_RENDER) [
+        ret sysmon_render!(arena, st, pkt);
+    ]
+    if (op == PANE_OP_FREE) [
+        if (st != 0) [
+            exocall!(arena, EXOCALL_PMM_FREE, st, 1, 0, 0);
+        ]
         ret 0;
     ]
     ret 0;

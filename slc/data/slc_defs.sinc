@@ -1,6 +1,6 @@
 // ==========================================
-// sagr/data/sagr_defs.sinc
-// SAGR Micro-Tile Geometry, Palette, Niri WM State & TRG Labels (Strict Law 15)
+// slc/data/slc_defs.sinc
+// SAGR Micro-Tile Geometry, Palette, SLC WM State & TRG Labels (Strict Law 15)
 // ==========================================
 
 const SAGR_TILE_SIZE        = 16;
@@ -31,7 +31,7 @@ const SAGR_GAP              = 8;
 const SAGR_BORDER_PX        = 2;
 const SAGR_TITLE_H          = 22;
 
-// Niri Strip Limits & Modes
+// SLC (Simple Linear Compositor) Strip Limits & Modes
 const SAGR_MAX_WS           = 4;
 const SAGR_MAX_COLS         = 16;
 const SAGR_MAX_PANES_COL    = 3;
@@ -59,8 +59,20 @@ const WM_CMD_TMP            = 10;     // 4 QWORD scratch [10..13]
 const WM_PANE_PKT           = 16;     // 6 QWORD PANE_PKT [16..21]
 const WM_RECT_TMP           = 24;     // 6 QWORD rect+meta scratch [24..29]
 const WM_STR_BUF            = 32;     // 128 B TRG buffer [32..47]
+const WM_SURF_CTX           = 48;     // 16 QWORD surface ctx + SAGR_REQ [48..63]
 const WM_WS_BASE            = 64;     // 4 workspaces x 8 QWORDs [64..95]
 const WM_WS_STRIDE          = 8;
+
+const SLC_CTX_DISP_CTRL     = 0;
+const SLC_CTX_FONT_PTR      = 1;
+const SLC_CTX_TILE_MASK     = 2;
+const SLC_CTX_LOOM_MASK     = 3;
+const SLC_CTX_RECT_BATCH    = 4;
+const SLC_CTX_SAGR_SLOT     = 5;
+const SLC_CTX_SAGR_SCRATCH  = 6;
+const SLC_CTX_OUT_CMD       = 7;
+const SLC_CTX_REQ_OFF       = 8;
+const SLC_CTX_WORDS         = 16;
 
 const WS_LENS_COL_CNT       = 0;
 const WS_LENS_FOCUS_C       = 1;
